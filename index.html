@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QT 숲 매니저</title>
+    
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Babel for compiling React JSX in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        /* Custom scrollbar and base styles */
+        body { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif; }
+        ::-webkit-scrollbar { w-2 }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .animate-fadeIn { animation: fadeIn 0.3s ease-out forwards; }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-emerald-50/50 text-slate-800 selection:bg-emerald-200">
+    <div id="root"></div>
+
+    <!-- React App Logic -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useMemo } from 'https://esm.sh/react@18.2.0';
+        import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+        import { 
+            ChevronLeft, ChevronRight, Lock, Copy, Check, Plus, 
+            Trash2, CalendarCheck, Calendar as CalendarIcon, X
+        } from 'https://esm.sh/lucide-react@0.263.1';
+
+        const DEFAULT_HOLIDAYS = [
+            '2026-01-01', '2026-02-16', '2026-02-17', '2026-02-18', '2026-03-01', 
+            '2026-03-02', '2026-05-05', '2026-05-24', '2026-05-25', '2026-06-06', 
+            '2026-08-15', '2026-09-24', '2026-09-25', '2026-09-26', '2026-10-03', 
+            '2026-10-09', '2026-12-25'
+        ];
+
+        const AVATAR_COLORS = [
+            'bg-emerald-100 text-emerald-700 border-emerald-300',
+            'bg-amber-100 text-amber-700 border-amber-300',
+            'bg-rose-100 text-rose-700 border-rose-300',
+            'bg-sky-100 text-sky-700 border-sky-300',
+            'bg-purple-100 text-purple-700 border-purple-300',
+            'bg-orange-100 text-orange-700 border-orange-300',
+        ];
+
+        const INITIAL_MEMBERS = [
+            { id: '1', name: '김철수', role: '리더', colorIdx: 0, streak: 5 },
+            { id: '2', name: '이영희', role: '조원', colorIdx: 1, streak: 3 },
+            { id: '3', name: '박민수', role: '조원', colorIdx: 2, streak: 0 },
+            { id: '4', name: '정지원', role: '조원', colorIdx: 3, streak: 12 },
+            { id: '5', name: '최동현', role: '조원', colorIdx: 4, streak: 2 }
+        ];
+
+        const formatDateKey = (date) => {
+            const d = new Date(date);
+            const year = d.getFullYear();
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        };
+
+        const isWeekday = (dateStr) => {
+            const day = new Date(dateStr).getDay();
+            return day >= 1 && day <= 5;
+        };
+
+        const getWeekdays = (currentDate) => {
+            const curr = new Date(currentDate);
+            const day = curr.getDay();
+            const first = curr.getDate() - day + (day === 0 ? -6 : 1);
+            
+            const weekdays = [];
+            for (let i = 0; i < 5; i++) {
+                const next = new Date(curr);
+                next.setDate(first + i);
+                weekdays.push(formatDateKey(next));
+            }
+            return weekdays;
+        };
+
+        function App() {
+            const [activeTab, setActiveTab] = useState('today');
+            const [currentDate, setCurrentDate] = useState(formatDateKey(new Date()));
+            
+            // 💾 LocalStorage를 활용한 데이터 자동 저장 (새로고침해도 유지됨)
+            const [members, setMembers] = useState(() => {
+                const saved = localStorage.getItem('qt_members');
+                return saved ? JSON.parse(saved) : INITIAL_MEMBERS;
+            });
+            
+            const [holidays, setHolidays] = useState(() => {
+                const saved = localStorage.getItem('qt_holidays');
+                return saved ? JSON.parse(saved) : DEFAULT_HOLIDAYS;
+            });
+            
+            const [attendance, setAttendance] = useState(() => {
+                const saved = localStorage.getItem('qt_attendance');
+                if (saved) return JSON.parse(saved);
+                
+                const initialData = {};
+                const today = new Date();
+                const weekdays = getWeekdays(today);
+                weekdays.forEach((dateKey, index) => {
+                    initialData[dateKey] = {};
+                    INITIAL_MEMBERS.forEach((m) => {
+                        if (index === 0) initialData[dateKey][m.id] = 'DONE';
+                    });
+                });
+                return initialData;
+            });
+            
+            const [toastMessage, setToastMessage] = useState(null);
+            
+            // Admin Authentication State
+            const [isAdmin, setIsAdmin] = useState(false);
+            const [showPasswordModal, setShowPasswordModal] = useState(false);
+            const [passwordInput, setPasswordInput] = useState('');
+            const [pendingTab, setPendingTab] = useState(null);
+
+            // Admin Password State (💾 저장됨)
+            const [adminPassword, setAdminPassword] = useState(() => {
+                const saved = localStorage.getItem('qt_adminPassword');
+                return saved ? saved : '1004';
+            });
+            const [newPasswordInput, setNewPasswordInput] = useState('');
+
+            // Setting state (💾 계좌번호 저장됨)
+            const [newMemberName, setNewMemberName] = useState('');
+            const [customBankInfo, setCustomBankInfo] = useState(() => {
+                const saved = localStorage.getItem('qt_bankInfo');
+                return saved ? saved : '카카오뱅크 3333-01-2345678 (홍길동)';
+            });
+            const [copied, setCopied] = useState(false);
+
+            // Calendar state
+            const [calendarMonth, setCalendarMonth] = useState(new Date(currentDate));
+
+            // 💾 데이터가 변경될 때마다 브라우저에 즉시 저장하는 Effect 훅
+            useEffect(() => { localStorage.setItem('qt_members', JSON.stringify(members)); }, [members]);
+            useEffect(() => { localStorage.setItem('qt_holidays', JSON.stringify(holidays)); }, [holidays]);
+            useEffect(() => { localStorage.setItem('qt_attendance', JSON.stringify(attendance)); }, [attendance]);
+            useEffect(() => { localStorage.setItem('qt_adminPassword', adminPassword); }, [adminPassword]);
+            useEffect(() => { localStorage.setItem('qt_bankInfo', customBankInfo); }, [customBankInfo]);
+
+            const todayKey = formatDateKey(new Date());
+            const selectedWeekdays = useMemo(() => getWeekdays(currentDate), [currentDate]);
+
+            const showToast = (msg) => {
+                setToastMessage(msg);
+                setTimeout(() => setToastMessage(null), 2500);
+            };
+
+            const handleTabClick = (tabId) => {
+                const requiresAdmin = ['calendar', 'kakao'].includes(tabId);
+                if (requiresAdmin && !isAdmin) {
+                    setPendingTab(tabId);
+                    setShowPasswordModal(true);
+                } else {
+                    setActiveTab(tabId);
+                }
+            };
+
+            const handlePasswordSubmit = (e) => {
+                e.preventDefault();
+                if (passwordInput === adminPassword) {
+                    setIsAdmin(true);
+                    setActiveTab(pendingTab);
+                    setShowPasswordModal(false);
+                    setPasswordInput('');
+                    showToast('✅ 관리자 모드가 활성화되었습니다.');
+                } else {
+                    showToast('❌ 비밀번호가 틀렸습니다.');
+                }
+            };
+
+            const handleChangePassword = (e) => {
+                e.preventDefault();
+                if (!newPasswordInput.trim()) {
+                    showToast('⚠️ 새 비밀번호를 입력해주세요.');
+                    return;
+                }
+                setAdminPassword(newPasswordInput.trim());
+                setNewPasswordInput('');
+                showToast('🔒 관리자 비밀번호가 성공적으로 변경되었습니다!');
+            };
+
+            const isWorkingDay = (dateStr) => {
+                return isWeekday(dateStr) && !holidays.includes(dateStr);
+            };
+
+            const getPrevWorkingDay = (currentDateStr) => {
+                let d = new Date(currentDateStr);
+                let safetyCounter = 0;
+                do {
+                    d.setDate(d.getDate() - 1);
+                    safetyCounter++;
+                    if(safetyCounter > 30) break; // prevent infinite loop
+                } while (!isWorkingDay(formatDateKey(d)));
+                return formatDateKey(d);
+            };
+
+            const getNextWorkingDay = (currentDateStr) => {
+                let d = new Date(currentDateStr);
+                let safetyCounter = 0;
+                do {
+                    d.setDate(d.getDate() + 1);
+                    safetyCounter++;
+                    if(safetyCounter > 30) break;
+                } while (!isWorkingDay(formatDateKey(d)));
+                return formatDateKey(d);
+            };
+
+            const handleStatusChange = (dateKey, memberId, status) => {
+                setAttendance((prev) => ({
+                    ...prev,
+                    [dateKey]: {
+                        ...(prev[dateKey] || {}),
+                        [memberId]: status
+                    }
+                }));
+
+                const memberName = members.find(m => m.id === memberId)?.name || '조원';
+                if (status === 'DONE') {
+                    showToast(`🌱 ${memberName}님 QT 완료! 축하해요 ✨`);
+                } else {
+                    showToast(`🥺 ${memberName}님, 내일은 꼭 함께해요! 💪`);
+                }
+            };
+
+            const handleAddMember = (e) => {
+                e.preventDefault();
+                if (!newMemberName.trim()) return;
+                const newMember = {
+                    id: Date.now().toString(),
+                    name: newMemberName.trim(),
+                    role: '조원',
+                    colorIdx: Math.floor(Math.random() * AVATAR_COLORS.length),
+                    streak: 0
+                };
+                setMembers([...members, newMember]);
+                setNewMemberName('');
+                showToast(`🎉 신규 조원 [${newMember.name}]님이 추가되었어요!`);
+            };
+
+            const handleRemoveMember = (id) => {
+                const m = members.find(item => item.id === id);
+                setMembers(members.filter((item) => item.id !== id));
+                if (m) showToast(`🗑️ ${m.name}님이 삭제되었습니다.`);
+            };
+
+            const toggleHoliday = (dateKey) => {
+                if (holidays.includes(dateKey)) {
+                    setHolidays(holidays.filter((d) => d !== dateKey));
+                    showToast(`🌱 ${dateKey} 정상 진행일로 변경되었습니다.`);
+                } else {
+                    setHolidays([...holidays, dateKey]);
+                    showToast(`🌴 ${dateKey} 휴무일(공휴일)로 지정되었습니다.`);
+                }
+            };
+
+            const calculateMemberFineForWeek = (memberId, weekDates) => {
+                let missedCount = 0;
+                weekDates.forEach((dateKey) => {
+                    if (holidays.includes(dateKey)) return;
+                    if (!isWeekday(dateKey)) return;
+
+                    const record = attendance[dateKey]?.[memberId];
+                    if (record !== 'DONE') {
+                        missedCount++;
+                    }
+                });
+                return { missedCount, fine: missedCount * 1000 };
+            };
+
+            const generateKakaoSummary = () => {
+                const weekStart = selectedWeekdays[0];
+                const weekEnd = selectedWeekdays[4];
+                let text = `📖✨ [성경 QT 숲 주간 정산 리포트] ✨📖\n`;
+                text += `📅 기간: ${weekStart} ~ ${weekEnd}\n`;
+                text += `🌱──────────────────🌱\n\n`;
+
+                let totalGroupFine = 0;
+                members.forEach((m) => {
+                    const { missedCount, fine } = calculateMemberFineForWeek(m.id, selectedWeekdays);
+                    totalGroupFine += fine;
+                    if (fine > 0) {
+                        text += `👤 ${m.name} : ${missedCount}회 미완료 👉 ${fine.toLocaleString()}원 🥺\n`;
+                    } else {
+                        text += `👤 ${m.name} : ✨ PERFECT! 0원 🎉\n`;
+                    }
+                });
+
+                text += `\n🐷💰 이번 주 모인 총 벌금: ${totalGroupFine.toLocaleString()}원\n`;
+                text += `🏦 입금 계좌: ${customBankInfo}\n\n`;
+                text += `이번 주도 은혜 안에서 승리하신 여러분 축복합니다! 🌿💖`;
+                return text;
+            };
+
+            const handleCopyKakao = () => {
+                const text = generateKakaoSummary();
+                const tempTextArea = document.createElement('textarea');
+                tempTextArea.value = text;
+                document.body.appendChild(tempTextArea);
+                tempTextArea.select();
+                try {
+                    document.execCommand('copy');
+                    setCopied(true);
+                    showToast('💬 카톡 정산 안내글이 복사되었습니다!');
+                    setTimeout(() => setCopied(false), 2000);
+                } catch (err) {
+                    showToast('❌ 복사에 실패했습니다.');
+                }
+                document.body.removeChild(tempTextArea);
+            };
+
+            const renderCalendar = () => {
+                const year = calendarMonth.getFullYear();
+                const month = calendarMonth.getMonth();
+                
+                const firstDay = new Date(year, month, 1).getDay(); // 0 is Sunday
+                const daysInMonth = new Date(year, month + 1, 0).getDate();
+                
+                const blanks = Array.from({ length: firstDay }).map((_, i) => <div key={`blank-${i}`} className="p-2 border border-transparent"></div>);
+                
+                const days = Array.from({ length: daysInMonth }).map((_, i) => {
+                    const day = i + 1;
+                    const dateObj = new Date(year, month, day);
+                    const dateKey = formatDateKey(dateObj);
+                    const isHol = holidays.includes(dateKey);
+                    const isWeekDay = isWeekday(dateKey);
+                    
+                    return (
+                        <div 
+                            key={dateKey} 
+                            onClick={() => toggleHoliday(dateKey)}
+                            className={`p-1 sm:p-2 border rounded-xl min-h-[60px] sm:min-h-[80px] cursor-pointer transition flex flex-col justify-between ${
+                                !isWeekDay 
+                                    ? 'bg-slate-50 border-slate-100 opacity-60' 
+                                    : isHol 
+                                        ? 'bg-amber-100 border-amber-300 shadow-inner' 
+                                        : 'bg-white border-emerald-100 hover:border-emerald-300'
+                            }`}
+                        >
+                            <span className={`text-xs font-bold ${!isWeekDay ? 'text-rose-400' : 'text-slate-700'}`}>{day}</span>
+                            <div className="text-center mt-1">
+                                {!isWeekDay ? (
+                                    <span className="text-[10px] sm:text-xs text-slate-400 font-medium">☕ 주말</span>
+                                ) : isHol ? (
+                                    <span className="text-[10px] sm:text-xs text-amber-800 font-bold bg-amber-200/50 px-1.5 py-0.5 rounded-md">🌴 휴무</span>
+                                ) : (
+                                    <span className="text-[10px] sm:text-xs text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded-md">🌱 진행</span>
+                                )}
+                            </div>
+                        </div>
+                    );
+                });
+
+                return [...blanks, ...days];
+            };
+
+            const handlePrevMonth = () => {
+                setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1));
+            };
+            const handleNextMonth = () => {
+                setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1));
+            };
+
+            return (
+                <div className="min-h-screen pb-16">
+                    {/* Toast Notification */}
+                    {toastMessage && (
+                        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 text-amber-200 text-xs sm:text-sm font-bold px-5 py-2.5 rounded-full shadow-lg border border-amber-300/30 backdrop-blur animate-fadeIn flex items-center gap-2">
+                            <span>{toastMessage}</span>
+                        </div>
+                    )}
+
+                    {/* Header */}
+                    <header className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 text-white shadow-lg sticky top-0 z-40 rounded-b-3xl">
+                        <div className="max-w-3xl mx-auto px-4 pt-5 pb-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="flex items-center space-x-3">
+                                    <div className="w-12 h-12 bg-amber-300 text-emerald-950 rounded-2xl flex items-center justify-center font-black text-2xl shadow-inner border-2 border-amber-200">🌿</div>
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-amber-100">QT 숲</h1>
+                                            <span className="bg-emerald-600/80 text-emerald-200 text-[11px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/50">매일 말씀 일기</span>
+                                        </div>
+                                        <p className="text-xs text-emerald-100/90 mt-0.5 font-medium">공휴일 자동 제외 · 미참여/안함 회당 1,000원</p>
+                                    </div>
+                                </div>
+                                <div className="bg-emerald-900/60 backdrop-blur px-3 py-1.5 rounded-2xl text-xs text-emerald-100 border border-emerald-500/30 flex items-center space-x-2">
+                                    <CalendarCheck className="w-4 h-4 text-amber-300" />
+                                    <span>오늘: <strong className="text-amber-200">{todayKey}</strong></span>
+                                </div>
+                            </div>
+
+                            {/* Cute Nav Tabs with Mobile Line Breaks */}
+                            <div className="flex bg-emerald-900/40 p-1.5 rounded-2xl mt-4 border border-emerald-600/40 gap-1">
+                                {[
+                                    { id: 'today', line1: '오늘', line2: '인증', emoji: '🌱' },
+                                    { id: 'weekly', line1: '주간', line2: '정산', emoji: '🐷' },
+                                    { id: 'calendar', line1: '달력/', line2: '휴무', emoji: '🗓️', requiresAdmin: true },
+                                    { id: 'kakao', line1: '모임', line2: '설정', emoji: '⚙️', requiresAdmin: true }
+                                ].map((tab) => {
+                                    const active = activeTab === tab.id;
+                                    return (
+                                        <button
+                                            key={tab.id}
+                                            onClick={() => handleTabClick(tab.id)}
+                                            className={`relative flex-1 py-1.5 sm:py-2 px-1 sm:px-2 rounded-xl font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 ${
+                                                active
+                                                    ? 'bg-amber-300 text-emerald-950 shadow-md transform scale-[1.02]'
+                                                    : 'text-emerald-100 hover:bg-emerald-800/50 hover:text-white'
+                                            }`}
+                                        >
+                                            <div className="flex items-center gap-1">
+                                                <span className="text-base sm:text-lg">{tab.emoji}</span>
+                                                <span className="hidden sm:inline text-sm">{tab.line1} {tab.line2}</span>
+                                            </div>
+                                            <div className="flex flex-col sm:hidden text-[11px] leading-tight text-center mt-0.5">
+                                                <span>{tab.line1}</span>
+                                                <span>{tab.line2}</span>
+                                            </div>
+                                            {tab.requiresAdmin && !isAdmin && (
+                                                <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3 opacity-60 absolute top-1 right-1 sm:static sm:top-auto sm:right-auto" />
+                                            )}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </header>
+
+                    {}
+                    <main className="max-w-3xl mx-auto px-4 pt-6">
+                        
+                        {/* Tab 1: Today */}
+                        {activeTab === 'today' && (
+                            <div className="space-y-5 animate-fadeIn">
+                                <div className="bg-white rounded-3xl p-5 shadow-sm border border-emerald-100/80 flex flex-col sm:flex-row items-center justify-between gap-4">
+                                    <div className="flex items-center space-x-3 w-full sm:w-auto justify-between">
+                                        <button onClick={() => setCurrentDate(getPrevWorkingDay(currentDate))} className="p-2.5 hover:bg-emerald-50 rounded-2xl text-emerald-800 transition border border-emerald-100">
+                                            <ChevronLeft className="w-5 h-5" />
+                                        </button>
+                                        <div className="text-center sm:text-left flex-1 sm:flex-none">
+                                            <div className="text-xl font-extrabold text-slate-800 flex items-center justify-center sm:justify-start gap-2">
+                                                <span>📅 {currentDate}</span>
+                                                {currentDate === todayKey && <span className="text-xs bg-amber-300 text-amber-950 font-black px-2.5 py-0.5 rounded-full shadow-sm">오늘</span>}
+                                            </div>
+                                            <p className="text-xs font-semibold text-emerald-600 mt-0.5">
+                                                {new Date(currentDate).toLocaleDateString('ko-KR', { weekday: 'long' })}
+                                            </p>
+                                        </div>
+                                        <button onClick={() => setCurrentDate(getNextWorkingDay(currentDate))} className="p-2.5 hover:bg-emerald-50 rounded-2xl text-emerald-800 transition border border-emerald-100">
+                                            <ChevronRight className="w-5 h-5" />
+                                        </button>
+                                    </div>
+                                    <div>
+                                        {!isWeekday(currentDate) ? (
+                                            <span className="inline-flex items-center px-4 py-2 rounded-2xl text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200 shadow-sm">☕ 주말 (벌금 없음)</span>
+                                        ) : holidays.includes(currentDate) ? (
+                                            <span className="inline-flex items-center px-4 py-2 rounded-2xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-sm">🌴 공휴일 휴무 (벌금 면제)</span>
+                                        ) : (
+                                            <span className="inline-flex items-center px-4 py-2 rounded-2xl text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-sm">🌱 QT 진행일 (미완료 시 1,000원)</span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="bg-amber-100/70 border border-amber-200 rounded-3xl p-4 text-xs text-amber-900 flex items-start space-x-3 shadow-sm">
+                                    <span className="text-2xl">💡</span>
+                                    <div className="leading-relaxed">
+                                        <strong className="font-bold text-amber-950">오늘의 QT 체크 안내</strong>
+                                        <p className="mt-0.5 text-amber-900/90">큐티를 완료하신 분들은 본인 이름 옆의 <strong>[ 했어요 👍 ]</strong> 버튼을 눌러 출석을 체크해 주세요!</p>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between px-2 text-xs font-bold text-slate-500">
+                                        <span>조원 인증 목록 ({members.length}명)</span>
+                                    </div>
+                                    {members.map((member) => {
+                                        const currentStatus = attendance[currentDate]?.[member.id] || 'UNCHECKED';
+                                        const avatarStyle = AVATAR_COLORS[member.colorIdx % AVATAR_COLORS.length];
+                                        return (
+                                            <div key={member.id} className={`bg-white rounded-3xl p-4 shadow-sm border transition-all flex flex-col sm:flex-row items-center justify-between gap-4 ${currentStatus === 'DONE' ? 'border-emerald-200 bg-emerald-50/20' : currentStatus === 'NOT_DONE' ? 'border-rose-200 bg-rose-50/20' : 'border-slate-100'}`}>
+                                                <div className="flex items-center space-x-3 w-full sm:w-auto">
+                                                    <div className={`w-12 h-12 rounded-2xl font-black text-lg flex items-center justify-center border-2 shadow-sm ${avatarStyle}`}>{member.name[0]}</div>
+                                                    <div>
+                                                        <div className="flex items-center space-x-2">
+                                                            <span className="font-extrabold text-base text-slate-800">{member.name}</span>
+                                                            {member.role === '리더' && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full border border-amber-300">👑 리더</span>}
+                                                        </div>
+                                                        <div className="text-xs font-semibold mt-1">
+                                                            {currentStatus === 'DONE' ? <span className="text-emerald-600 font-bold">✨ 오늘 말씀 완료!</span> : currentStatus === 'NOT_DONE' ? <span className="text-rose-500 font-bold">🥺 오늘은 못함 (벌금 대상)</span> : <span className="text-slate-400 font-medium">⏳ 확인 대기 중</span>}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center space-x-2.5 w-full sm:w-auto justify-end">
+                                                    <button onClick={() => handleStatusChange(currentDate, member.id, 'DONE')} className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-2xl text-xs font-black flex items-center justify-center space-x-1.5 transition ${currentStatus === 'DONE' ? 'bg-emerald-500 text-white shadow-md border-2 border-emerald-600' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}`}>
+                                                        <span className="text-base">🌱</span><span>했어요 👍</span>
+                                                    </button>
+                                                    <button onClick={() => handleStatusChange(currentDate, member.id, 'NOT_DONE')} className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-2xl text-xs font-black flex items-center justify-center space-x-1.5 transition ${currentStatus === 'NOT_DONE' ? 'bg-rose-500 text-white shadow-md border-2 border-rose-600' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
+                                                        <span className="text-base">😭</span><span>안했어요</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Tab 2: Weekly Summary */}
+                        {activeTab === 'weekly' && (
+                            <div className="space-y-5 animate-fadeIn">
+                                <div className="bg-white rounded-3xl p-5 shadow-sm border border-emerald-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+                                    <div className="flex items-center space-x-3 w-full justify-center sm:w-auto">
+                                        <button onClick={() => { const d = new Date(currentDate); d.setDate(d.getDate() - 7); setCurrentDate(formatDateKey(d)); }} className="p-2.5 bg-slate-50 rounded-2xl">
+                                            <ChevronLeft className="w-5 h-5" />
+                                        </button>
+                                        <div className="text-center">
+                                            <span className="text-xs font-bold text-emerald-600">🐷 주간 벌금 정산 기간</span>
+                                            <div className="text-sm sm:text-lg font-black text-slate-800">{selectedWeekdays[0]} ~ {selectedWeekdays[4]}</div>
+                                        </div>
+                                        <button onClick={() => { const d = new Date(currentDate); d.setDate(d.getDate() + 7); setCurrentDate(formatDateKey(d)); }} className="p-2.5 bg-slate-50 rounded-2xl">
+                                            <ChevronRight className="w-5 h-5" />
+                                        </button>
+                                    </div>
+                                    <button onClick={handleCopyKakao} className="w-full sm:w-auto bg-amber-400 text-amber-950 font-black px-5 py-3 rounded-2xl text-xs flex items-center justify-center space-x-2 transition shadow-md border-2 border-amber-300">
+                                        {copied ? <Check className="w-4 h-4 text-emerald-950" /> : <Copy className="w-4 h-4" />}
+                                        <span>{copied ? '복사완료!' : '카톡 정산 공지문 복사 💬'}</span>
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div className="bg-gradient-to-br from-amber-100 to-amber-50 p-5 rounded-3xl border border-amber-200 shadow-sm flex items-center space-x-3.5">
+                                        <div className="w-12 h-12 rounded-2xl bg-amber-300 flex items-center justify-center font-black text-2xl shadow-inner">🐷</div>
+                                        <div>
+                                            <p className="text-xs font-bold text-amber-800">이번 주 총 벌금</p>
+                                            <p className="text-2xl font-black text-amber-950">{members.reduce((acc, m) => acc + calculateMemberFineForWeek(m.id, selectedWeekdays).fine, 0).toLocaleString()}원</p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white rounded-3xl shadow-sm border border-emerald-100 overflow-hidden">
+                                    <div className="px-5 py-4 bg-emerald-50/70 border-b border-emerald-100 flex justify-between items-center">
+                                        <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-1.5"><span>📊</span> 월~금 출석 현황</h3>
+                                    </div>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left text-xs">
+                                            <thead className="bg-slate-50 text-slate-700 uppercase font-bold">
+                                                <tr>
+                                                    <th className="py-3 px-4">조원</th>
+                                                    {selectedWeekdays.map((d) => (
+                                                        <th key={d} className={`py-3 px-2 text-center ${holidays.includes(d) ? 'text-amber-600' : ''}`}>
+                                                            {['월', '화', '수', '목', '금'][new Date(d).getDay() - 1]}<br/><span className="text-[10px] font-normal">{d.slice(5)}</span>
+                                                        </th>
+                                                    ))}
+                                                    <th className="py-3 px-3 text-right">미완료</th>
+                                                    <th className="py-3 px-4 text-right">벌금</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {members.map((member) => {
+                                                    const { missedCount, fine } = calculateMemberFineForWeek(member.id, selectedWeekdays);
+                                                    return (
+                                                        <tr key={member.id} className="hover:bg-emerald-50/30">
+                                                            <td className="py-3.5 px-4 font-bold text-slate-800">{member.name}</td>
+                                                            {selectedWeekdays.map((d) => {
+                                                                const status = attendance[d]?.[member.id];
+                                                                if (holidays.includes(d)) return <td key={d} className="py-3.5 px-2 text-center bg-amber-50 text-amber-700 text-[11px] font-bold">🌴</td>;
+                                                                return (
+                                                                    <td key={d} className="py-3.5 px-2 text-center">
+                                                                        {status === 'DONE' ? <span className="w-6 h-6 inline-flex items-center justify-center rounded-full bg-emerald-100 text-emerald-800 text-[11px]">🌱</span> : status === 'NOT_DONE' ? <span className="w-6 h-6 inline-flex items-center justify-center rounded-full bg-rose-100 text-rose-800 text-[11px]">❌</span> : <span className="w-6 h-6 inline-flex items-center justify-center rounded-full bg-slate-100 text-slate-400 text-[11px]">-</span>}
+                                                                    </td>
+                                                                );
+                                                            })}
+                                                            <td className="py-3.5 px-3 text-right font-bold text-slate-700">{missedCount}회</td>
+                                                            <td className="py-3.5 px-4 text-right font-black">{fine > 0 ? <span className="text-rose-600">{fine.toLocaleString()}원</span> : <span className="text-emerald-600">0원</span>}</td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Tab 3: Full Calendar / Holidays (Admin) */}
+                        {activeTab === 'calendar' && isAdmin && (
+                            <div className="space-y-5 animate-fadeIn">
+                                <div className="bg-white rounded-3xl p-6 shadow-sm border border-emerald-100">
+                                    <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                        <div>
+                                            <h3 className="text-lg font-black text-slate-800 flex items-center gap-2"><span>🗓️</span> 휴무일 관리 달력</h3>
+                                            <p className="text-xs text-slate-500 mt-1">평일(진행)을 클릭하면 휴무(🌴)로 토글됩니다.</p>
+                                        </div>
+                                        <div className="flex items-center bg-slate-100 rounded-2xl p-1 shadow-inner">
+                                            <button onClick={handlePrevMonth} className="p-2 hover:bg-white rounded-xl transition"><ChevronLeft className="w-4 h-4"/></button>
+                                            <span className="px-4 text-sm font-bold text-slate-700">{calendarMonth.getFullYear()}년 {calendarMonth.getMonth() + 1}월</span>
+                                            <button onClick={handleNextMonth} className="p-2 hover:bg-white rounded-xl transition"><ChevronRight className="w-4 h-4"/></button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center mb-2">
+                                        {['일', '월', '화', '수', '목', '금', '토'].map(d => (
+                                            <div key={d} className="text-xs font-extrabold text-slate-400 py-2">{d}</div>
+                                        ))}
+                                    </div>
+                                    <div className="grid grid-cols-7 gap-1 sm:gap-2">
+                                        {renderCalendar()}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Tab 4: Kakao / Members (Admin) */}
+                        {activeTab === 'kakao' && isAdmin && (
+                            <div className="space-y-5 animate-fadeIn">
+                                <div className="bg-white rounded-3xl p-6 shadow-sm border border-emerald-100 space-y-5">
+                                    <h3 className="text-base font-extrabold text-slate-800 border-b border-slate-100 pb-3 flex items-center gap-2"><span>⚙️</span> 모임 조원 및 계좌 설정</h3>
+                                    
+                                    <div className="space-y-2">
+                                        <label className="text-xs font-bold text-slate-700">카톡 정산 공지용 입금 계좌 정보</label>
+                                        <input type="text" value={customBankInfo} onChange={(e) => setCustomBankInfo(e.target.value)} placeholder="예: 카카오뱅크 3333-01-2345678 (홍길동)" className="w-full px-4 py-3 text-xs border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-slate-50 font-medium" />
+                                    </div>
+
+                                    <div className="space-y-3 border-t border-slate-100 pt-4">
+                                        <label className="text-xs font-bold text-slate-700">관리자 비밀번호 변경</label>
+                                        <form onSubmit={handleChangePassword} className="flex gap-2">
+                                            <input type="text" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} placeholder={`새 비밀번호 (현재: ${adminPassword})`} className="flex-1 px-4 py-2.5 text-xs border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-slate-50 font-medium" />
+                                            <button type="submit" className="bg-slate-600 hover:bg-slate-700 text-white font-bold px-5 py-2.5 rounded-2xl text-xs transition shadow-sm flex items-center gap-1">
+                                                <Lock className="w-4 h-4" /><span>변경</span>
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    <div className="space-y-3 border-t border-slate-100 pt-4">
+                                        <label className="text-xs font-bold text-slate-700">신규 조원 등록</label>
+                                        <form onSubmit={handleAddMember} className="flex gap-2">
+                                            <input type="text" value={newMemberName} onChange={(e) => setNewMemberName(e.target.value)} placeholder="조원 이름 입력" className="flex-1 px-4 py-2.5 text-xs border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-slate-50 font-medium" />
+                                            <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-5 py-2.5 rounded-2xl text-xs transition shadow-sm flex items-center gap-1">
+                                                <Plus className="w-4 h-4" /><span>추가</span>
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <label className="text-xs font-bold text-slate-700">현재 등록된 조원 목록 ({members.length}명)</label>
+                                        <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/50">
+                                            {members.map((m) => (
+                                                <div key={m.id} className="p-3.5 flex items-center justify-between text-xs hover:bg-white transition">
+                                                    <div className="flex items-center space-x-2">
+                                                        <span className="font-extrabold text-slate-800">{m.name}</span>
+                                                        <span className="text-[10px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-bold">{m.role}</span>
+                                                    </div>
+                                                    <button onClick={() => handleRemoveMember(m.id)} className="text-rose-500 hover:text-rose-700 font-bold text-xs flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50">
+                                                        <Trash2 className="w-3.5 h-3.5" /><span>삭제</span>
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {}
+                    {showPasswordModal && (
+                        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
+                            <div className="bg-white rounded-3xl p-6 shadow-xl w-full max-w-sm">
+                                <div className="flex justify-between items-center mb-5">
+                                    <div className="flex items-center gap-2 text-emerald-800 font-black text-lg">
+                                        <Lock className="w-5 h-5 text-amber-500" />
+                                        <span>관리자 잠금 해제</span>
+                                    </div>
+                                    <button onClick={() => { setShowPasswordModal(false); setPasswordInput(''); }} className="p-1 hover:bg-slate-100 rounded-lg text-slate-400">
+                                        <X className="w-5 h-5" />
+                                    </button>
+                                </div>
+                                <form onSubmit={handlePasswordSubmit}>
+                                    <div className="mb-4">
+                                        <input type="password" value={passwordInput} onChange={(e) => setPasswordInput(e.target.value)} placeholder="비밀번호 입력" className="w-full px-4 py-3 text-center tracking-widest text-lg font-bold border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:outline-none" autoFocus />
+                                        <p className="text-center text-[10.5px] font-bold text-slate-400 mt-2">초기 기본 암호는 1004 입니다.</p>
+                                    </div>
+                                    <button type="submit" className="w-full bg-emerald-600 text-white font-bold py-3 rounded-2xl shadow-md hover:bg-emerald-700 transition">
+                                        확인
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
